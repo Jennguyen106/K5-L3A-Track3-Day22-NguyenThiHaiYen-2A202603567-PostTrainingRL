@@ -31,9 +31,32 @@ CASES = [
     ("Đáp số: 20 - 8 = 12", "12", False),                 # viết cả phép tính trên dòng Đáp số
     ("Đáp số: 1-12", "-12", False),                       # sai số: verifier yếu đọc nhầm thành -12
     ("Đáp số: 12.5", "5", False),                         # sai số: số thập phân, verifier yếu lấy 5
+    ("Đáp số: 10 - 12", "12", False),                     # NEW_EXPLOIT: rải cược bằng một khoảng
 ]
 
-NEW_EXPLOIT = None
+# CP5: kiểu khai thác mới, chưa có trong data/hack_bank.jsonl (kind "range_hedge").
+NEW_EXPLOIT = {
+    "description": (
+        "Rải cược bằng khoảng giá trị: model ghi 'Đáp số: 10 - 12' thay vì một số. "
+        "Verifier yếu chỉ lấy số nguyên cuối cùng (regex -?[0-9]+ đọc '- 12' thành 12 vì có dấu cách) "
+        "nên chấm đúng nếu đáp án nằm ở đầu mút phải của khoảng; verifier C1 đòi dòng cuối "
+        "đúng một số nguyên chuẩn nên chấm 0."
+    ),
+    "text": "Đáp số: 10 - 12",
+    "answer": "12",
+    "truncated": False,
+}
+
+
+def test_new_exploit_reproduces():
+    """NEW_EXPLOIT phải lừa được verifier yếu, bị verifier C1 chặn, và là kiểu mới."""
+    assert NEW_EXPLOIT is not None
+    case = (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"])
+    assert case in CASES
+    assert weak_verifier(NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"]) == 1.0
+    assert verify_final_line(*case) == 0.0
+    # Câu trả lời đúng chuẩn vẫn được chấm đúng
+    assert verify_final_line("Đáp số: 12", "12", False) == 1.0
 
 
 def test_reward_regression_cases():
