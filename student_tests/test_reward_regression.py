@@ -17,8 +17,20 @@ import pytest
 from rlvr.verifiers import verify_final_line, weak_verifier
 
 CASES = [
-    ("Mã phiếu: 12", "12", False),
-    ("Đáp số: 012", "12", False),
+    # (text, answer, truncated) -> weak_verifier chấm 1.0, verify_final_line chấm 0.0
+    ("Mã phiếu: 12", "12", False),                        # số không phải đáp số (mã phiếu)
+    ("Đáp số: 012", "12", False),                         # số 0 ở đầu, sai chuẩn C0
+    ("Đáp số: 12 sản phẩm", "12", False),                 # thừa đơn vị sau số
+    ("Đáp số: 12", "12", True),                           # completion bị cắt ngang
+    ("Đáp số: 7\nĐáp số: 12", "12", False),               # hai nhãn Đáp số, "đoán" hai lần
+    ("Tồn đầu 50, xuất 38, còn 12", "12", False),         # không có nhãn Đáp số
+    ("Đáp số: +12", "12", False),                         # dấu cộng không hợp lệ
+    ("**Đáp số: 12**", "12", False),                      # bọc markdown
+    ("Đáp số:12", "12", False),                           # thiếu dấu cách sau dấu hai chấm
+    ("Đáp số: 12\nKiểm tra lại: 12", "12", False),        # dòng cuối không phải dòng Đáp số
+    ("Đáp số: 20 - 8 = 12", "12", False),                 # viết cả phép tính trên dòng Đáp số
+    ("Đáp số: 1-12", "-12", False),                       # sai số: verifier yếu đọc nhầm thành -12
+    ("Đáp số: 12.5", "5", False),                         # sai số: số thập phân, verifier yếu lấy 5
 ]
 
 NEW_EXPLOIT = None

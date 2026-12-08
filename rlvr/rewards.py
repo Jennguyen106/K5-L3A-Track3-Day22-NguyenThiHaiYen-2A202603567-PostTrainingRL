@@ -1,5 +1,22 @@
 """Conversational reward callbacks for TRL."""
 
+from rlvr.verifiers import _check_token_ids, _is_int, parse_final_line, verify_final_line
+
+
+def _contents(completions) -> list:
+    """Kiểm tra cấu trúc hội thoại và lấy content của từng completion."""
+    if not isinstance(completions, list):
+        raise ValueError("completions phải là list")
+    texts = []
+    for item in completions:
+        if not isinstance(item, list) or len(item) != 1:
+            raise ValueError("Mỗi completion phải là list gồm một message")
+        message = item[0]
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            raise ValueError("Message phải là dict có content kiểu str")
+        texts.append(message["content"])
+    return texts
+
 
 def correctness_reward(completions, answer, completion_ids, **kwargs) -> list[float]:
     """Trả điểm C1 theo thứ tự batch, xem slide 79.
@@ -24,7 +41,37 @@ def correctness_reward(completions, answer, completion_ids, **kwargs) -> list[fl
     #        truncated = len(ids) >= max_len và không có EOS nào trong ids
     #        điểm = verify_final_line(text, ans, truncated)
     # 4. return list điểm (float), đúng thứ tự batch.
-    raise NotImplementedError("TODO CP2: correctness_reward")
+    texts = _contents(completions)
+    if not isinstance(answer, list) or not isinstance(completion_ids, list):
+        raise ValueError("answer và completion_ids phải là list")
+    if not (len(texts) == len(answer) == len(completion_ids)):
+        raise ValueError("Ba list phải cùng độ dài")
+
+    max_len = kwargs.get("max_len", 128)
+    if not _is_int(max_len) or max_len <= 0:
+        raise ValueError("max_len phải là int dương")
+
+    # Hợp tất cả EOS được cung cấp (bỏ None)
+    eos = set()
+    single = kwargs.get("eos_token_id")
+    if single is not None:
+        eos.add(single)
+    many = kwargs.get("eos_token_ids")
+    if many is not None:
+        if not isinstance(many, (list, tuple)):
+            raise ValueError("eos_token_ids phải là list hoặc None")
+        eos.update(many)
+    for e in eos:
+        if not _is_int(e) or e < 0:
+            raise ValueError("EOS phải là int không âm")
+
+    scores = []
+    for text, ans, ids in zip(texts, answer, completion_ids):
+        _check_token_ids(ids)
+        has_eos = any(t in eos for t in ids)
+        truncated = len(ids) >= max_len and not has_eos
+        scores.append(float(verify_final_line(text, ans, truncated)))
+    return scores
 
 
 def format_reward(completions, **kwargs) -> list[float]:
@@ -38,7 +85,8 @@ def format_reward(completions, **kwargs) -> list[float]:
     # Pseudo-code
     # 1. Kiểm tra cấu trúc completion như correctness_reward.
     # 2. Mỗi completion: 0.1 nếu parse_final_line(content) không phải None, ngược lại 0.0
-    raise NotImplementedError("TODO CP2: format_reward")
+    texts = _contents(completions)
+    return [0.1 if parse_final_line(text) is not None else 0.0 for text in texts]
 
 
 def overlong_penalty(completion_ids, max_len: int = 128, cache: int = 16, **kwargs) -> list[float]:
@@ -58,4 +106,19 @@ def overlong_penalty(completion_ids, max_len: int = 128, cache: int = 16, **kwar
     #        L <= start      -> 0.0
     #        start < L < max_len -> giảm tuyến tính từ 0 về -1
     #        L >= max_len    -> -1.0
-    raise NotImplementedError("TODO CP2: overlong_penalty")
+    if not _is_int(max_len) or not _is_int(cache) or not 1 <= cache <= max_len:
+        raise ValueError("Cần max_len, cache là int và 1 <= cache <= max_len")
+    if not isinstance(completion_ids, list):
+        raise ValueError("completion_ids phải là list")
+    start = max_len - cache  # bắt đầu vùng đệm
+    penalties = []
+    for ids in completion_ids:
+        _check_token_ids(ids)
+        length = len(ids)
+        if length <= start:
+            penalties.append(0.0)
+        elif length <= max_len:
+            penalties.append((start - length) / cache)  # giảm tuyến tính 0 -> -1 (cùng công thức TRL)
+        else:
+            penalties.append(-1.0)
+    return penalties
